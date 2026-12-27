@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Viareal Video Box</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+<style>
+body{margin:0 auto;max-width:480px;padding:0 16px 32px;background:#1a0710;color:#fbeedb;font:16px sans-serif}
+header{margin:0 -16px 18px;padding:26px 16px 18px;text-align:center;background:repeating-linear-gradient(90deg,#7d0f26 0 22px,#4c0717 22px 44px);border-bottom:8px dotted #ffd37a;border-radius:0 0 50% 50%/0 0 28px 28px}
+h1{margin:0;font:700 2rem serif;color:#ffd37a;text-shadow:0 0 18px #ffb52e}
+nav{display:flex;gap:8px;overflow-x:auto;margin-bottom:16px}
+button{border:0;border-radius:99px;padding:9px 16px;background:#ffd37a;color:#2b0a10;font-weight:700;white-space:nowrap;margin-top:8px}
+nav button{background:#3a1220;color:#fbeedb;margin:0}
+nav button[aria-pressed=true]{background:#ffd37a;color:#2b0a10}
+#list{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{display:flex;flex-direction:column;background:#32101c;border-radius:12px;overflow:hidden;text-align:center;padding-bottom:12px}
+article img,article .art{width:100%;aspect-ratio:2/3;object-fit:cover}
+.art{display:grid;place-items:center;font-size:3rem;background:radial-gradient(#8a2038,#2a0913)}
+article b{padding:8px 6px}
+article button{margin:auto 8px 0;border-radius:6px;border-left:3px dashed #2b0a10;border-right:3px dashed #2b0a10;white-space:normal}
+form{background:#32101c;border:1px solid #ffd37a66;border-radius:14px;padding:14px;margin-bottom:16px}
+input,select{box-sizing:border-box;width:100%;margin-bottom:8px;padding:10px;border-radius:8px;border:1px solid #ffd37a66;background:#1a0710;color:#fff}
+</style></head><body>
+<header><h1>Viareal Video Box</h1><div>আপনার পকেটের সিনেমা হল</div></header>
+<form id="form" hidden><b>⚙️ এডমিন প্যানেল</b><p></p>
+<input name="title" placeholder="নাম (যেমন: নাটক - পর্ব ১)" required>
+<select name="cat"><option>নাটক</option><option>মুভি</option><option>শর্টফিল্ম</option></select>
+<input name="poster" type="url" placeholder="পোস্টার ছবির লিংক (ঐচ্ছিক)">
+<input name="url" type="url" placeholder="ভিডিও লিংক (https://)" required>
+<button>যোগ করুন</button></form>
+<nav id="nav"></nav>
+<p id="status">লোড হচ্ছে…</p>
+<div id="list"></div>
+<script>
+const tg = window.Telegram.WebApp; tg.ready(); tg.expand();
+const $ = id => document.getElementById(id);
+let data, busy = false, cat = "সব";
+async function api(path, method = "GET", body) {
+  const r = await fetch(path, { method, headers: { "x-init-data": tg.initData, "content-type": "application/json" }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(r.status);
+  return method === "GET" ? r.json() : null;
+}
+function button(text, fn) { const b = document.createElement("button"); b.textContent = text; b.onclick = fn; return b; }
+async function load() {
+  data = await api("/api/videos");
+  $("form").hidden = !data.isAdmin;
+  $("status").textContent = data.videos.length ? "" : "এখনো কোনো ভিডিও নেই।";
+  $("nav").replaceChildren(...["সব","নাটক","মুভি","শর্টফিল্ম"].map(c => {
+    const b = button(c, () => { cat = c; load(); }); b.setAttribute("aria-pressed", c === cat); return b;
+  }));
+  $("list").replaceChildren(...data.videos.filter(v => cat === "সব" || v.cat === cat).map(v => {
+    const art = document.createElement(v.poster ? "img" : "div");
+    if (v.poster) { art.src = v.poster; art.alt = v.title; } else { art.className = "art"; art.textContent = "🎬"; }
+    const a = document.createElement("article"), t = document.createElement("b");
+    t.textContent = v.title;
+    a.append(art, t, button(v.open ? "▶ দেখুন" : "🎟️ বিজ্ঞাপন দেখে টিকিট নিন", () => v.open ? tg.openLink(v.url) : unlock(v.id)));
+    if (data.isAdmin) a.append(button("মুছুন", async () => { await api("/api/videos/" + v.id, "DELETE"); load(); }));
+    return a;
+  }));
+}
+async function unlock(id) {
+  if (busy) return; busy = true;
+  try {
+    await api("/api/pending", "POST", { id });
+    await window.Adsgram.init({ blockId: data.blockId }).show();
+    $("status").textContent = "যাচাই হচ্ছে…";
+    for (let i = 0; i < 5; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      await load();
+      if (data.videos.find(v => v.id === id)?.open) return;
+    }
+    $("status").textContent = "যাচাই এখনো হয়নি, একটু পরে আবার খুলুন।";
+  } catch (e) { tg.showAlert("বিজ্ঞাপন পুরো দেখা হয়নি বা লোড হয়নি।"); }
+  finally { busy = false; }
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  try { await api("/api/videos", "POST", Object.fromEntries(new FormData(e.target))); e.target.reset(); load(); }
+  catch (err) { tg.showAlert("যোগ হয়নি। লিংকটি https:// দিয়ে শুরু কিনা দেখুন।"); }
+};
+load().catch(() => $("status").textContent = "অ্যাপটি টেলিগ্রামের ভেতর থেকে খুলুন।");
+</script></body></html>
